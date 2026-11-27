@@ -155,6 +155,28 @@ successful UI test.
 
 ## Maintaining the project
 
+### Cleaning build and UI test caches
+
+Stop active builds and test runs, then run from any working directory:
+
+```sh
+./Scripts/clean_caches.py             # Clean all project build caches and UI test results
+./Scripts/clean_caches.py --dry-run   # Preview without deleting
+./Scripts/clean_caches.py --shared-caches # Also clean shared Xcode/SwiftPM caches
+```
+
+The script removes repository `.build`, `.build-*`, `.ci-*`, `build`, `Build`, and
+`DerivedData` directories, including release exports, UI test logs, screenshots and xcresult
+bundles. It also clears generated Web assets, Vite/test caches, and Python script bytecode.
+Xcode's default DerivedData entries are selected only when their workspace metadata matches
+this checkout. SwiftPM settings, installed npm dependencies, lockfiles, signing configuration,
+normal app libraries, and linked originals are preserved. `--shared-caches` affects other
+projects' regenerable caches too; the next build can require dependency downloads.
+
+Custom external `--derived-data`/export paths are outside automatic cleanup. Installed UI test
+host sandbox data is also outside this script: uninstall the separate test host to remove its
+fixtures, as described above. Simulators and normal app installations are never erased.
+
 After adding host or UI-test Swift files, run `ruby Scripts/configure_ui_tests.rb` (requires the
 `xcodeproj` Ruby gem). It updates source references and both native test pairs while preserving
 existing target identities. Commit the resulting project and shared schemes with the new sources.
