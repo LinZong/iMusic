@@ -1,8 +1,9 @@
-# Install an iOS Release build from the terminal
+# Install an iOS Release or CarPlay build from the terminal
 
 `Scripts/install_ios_release.py` builds and installs iMusic without opening the
-Xcode application. It uses the local iOS target, Release configuration, and your
-development signing identity. This does not archive or upload an App Store build.
+Xcode application. It defaults to the local iOS Release configuration and uses your
+development signing identity. Use `--carplay` for the `iMusic CarPlay` scheme and
+`CarPlayDebug` configuration. The script installs a development build on the device.
 
 ## One-time setup
 
@@ -41,6 +42,12 @@ invoked by absolute path from another directory.
 # Build, validate signing, and install. A single reachable device is selected automatically.
 ./Scripts/install_ios_release.py
 
+# Build, validate signing, and install the CarPlay app.
+./Scripts/install_ios_release.py --carplay
+
+# Reinstall the existing signed CarPlay app.
+./Scripts/install_ios_release.py --carplay --skip-build
+
 # With multiple devices, use an exact name, hardware UDID, or CoreDevice identifier.
 ./Scripts/install_ios_release.py --device "My iPhone"
 
@@ -57,7 +64,16 @@ invoked by absolute path from another directory.
 `--derived-data /path/to/cache` changes the build/cache directory. The default is
 the repository's ignored `.build-device` directory. `--skip-build` expects
 `Build/Products/Release-iphoneos/iMusic.app` inside that directory. It reuses that
-artifact as-is; omit the flag after source or signing changes.
+artifact as-is. With `--carplay`, both build and reuse select
+`Build/Products/CarPlayDebug-iphoneos/iMusic.app`. Omit `--skip-build` after changing
+source or signing settings.
+
+To use a manual CarPlay profile, set `IMUSIC_CARPLAY_CODE_SIGN_STYLE = Manual` and
+`IMUSIC_CARPLAY_PROVISIONING_PROFILE = iMusic CarPlay Profile` in the ignored
+`Config/Signing.local.xcconfig`. Use the name of your installed development profile
+and the approved team in `DEVELOPMENT_TEAM`. The profile must include the target
+iPhone and the CarPlay Audio capability. The script checks CarPlay Audio in the
+embedded profile and the signed app before installation. See [Signing.md](Signing.md).
 
 ## Installation and diagnostics
 

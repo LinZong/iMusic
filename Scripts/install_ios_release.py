@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, validate, and install a signed iOS Release app without opening Xcode."""
+"""Build, validate, and install a signed iOS Release or CarPlay app without opening Xcode."""
 
 from __future__ import annotations
 
@@ -21,6 +21,9 @@ from apple_build_support import (
     prepare_web,
     tool,
 )
+
+
+CARPLAY_AUDIO = "com.apple.developer.carplay-audio"
 
 
 @dataclass(frozen=True)
@@ -112,21 +115,21 @@ def print_devices(devices: list[Device]) -> None:
         print(f"  UDID: {device.udid}")
 
 
-def build_release(runner: Runner, derived_data: Path, team: str | None) -> Path:
-    """Build the local iOS target with Release optimization and automatic signing."""
+def build_app(runner: Runner, derived_data: Path, team: str | None, configuration: str) -> None:
+    """Build the chosen iOS configuration using its configured signing settings."""
     prepare_web(runner)
+    scheme = "iMusic CarPlay" if configuration == "CarPlayDebug" else "iMusic"
     command = [
         "xcrun", "xcodebuild", "-project", str(ROOT / "iMusic.xcodeproj"),
-        "-scheme", "iMusic", "-configuration", "Release",
+        "-scheme", scheme, "-configuration", configuration,
         "-destination", "generic/platform=iOS", "-derivedDataPath", str(derived_data),
         "-allowProvisioningUpdates", "-allowProvisioningDeviceRegistration",
     ]
     if team:
         command.append(f"DEVELOPMENT_TEAM={team}")
     command.append("build")
-    print(f"Building signed Release app. Logs: {runner.directory}", flush=True)
-    runner.run(command, "release-build")
-    return derived_data / "Build/Products/Release-iphoneos/iMusic.app"
+    print(f"Building signed {configuration} app. Logs: {runner.directory}", flush=True)
+    runner.run(command, f"{configuration.lower()}-build")
 
 
 def validate_profile(profile: dict, device: Device, now: datetime) -> None:
@@ -145,10 +148,10 @@ def validate_profile(profile: dict, device: Device, now: datetime) -> None:
         )
 
 
-def validate_app(runner: Runner, app: Path, device: Device) -> dict:
+def validate_app(runner: Runner, app: Path, device: Device, *, carplay: bool = False) -> dict:
     """Verify the signed physical-device bundle before any installation is attempted."""
     if not (app / "Info.plist").is_file() or not (app / "embedded.mobileprovision").is_file():
-        raise InstallError(f"No signed Release app at {app}. Run without --skip-build first.")
+        raise InstallError(f"No signed iOS app at {app}. Run without --skip-build first.")
     info = plistlib.loads((app / "Info.plist").read_bytes())
     if info.get("DTPlatformName") != "iphoneos":
         raise InstallError("The app is not a physical iOS device build.")
@@ -166,8 +169,26 @@ def validate_app(runner: Runner, app: Path, device: Device) -> dict:
     profile_data = runner.run([
         "security", "cms", "-D", "-i", str(app / "embedded.mobileprovision"),
     ], "decode-profile")
-    validate_profile(plistlib.loads(profile_data.encode()), device, datetime.now(timezone.utc))
+    profile = plistlib.loads(profile_data.encode())
+    validate_profile(profile, device, datetime.now(timezone.utc))
+    if carplay:
+        validate_carplay_signing(runner, app, profile)
     return info
+
+
+def validate_carplay_signing(runner: Runner, app: Path, profile: dict) -> None:
+    """Check that both the provisioning profile and the app signature authorize CarPlay."""
+    if profile.get("Entitlements", {}).get(CARPLAY_AUDIO) is not True:
+        raise InstallError(
+            "The embedded profile lacks CarPlay Audio. Select a CarPlay development profile "
+            "in Config/Signing.local.xcconfig and rebuild."
+        )
+    output = runner.run(
+        ["codesign", "-d", "--entitlements", ":-", str(app)], "read-signed-entitlements"
+    )
+    start = output.find("<?xml")
+    if start < 0 or plistlib.loads(output[start:].encode()).get(CARPLAY_AUDIO) is not True:
+        raise InstallError("The app signature lacks CarPlay Audio. Rebuild with --carplay.")
 
 
 def ddi_failure(output: str) -> bool:
@@ -240,7 +261,10 @@ def arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--device", help="exact device name, hardware UDID, or CoreDevice identifier"
     )
     parser.add_argument(
-        "--skip-build", action="store_true", help="install the existing signed Release app"
+        "--carplay", action="store_true", help="build and install the iMusic CarPlay configuration"
+    )
+    parser.add_argument(
+        "--skip-build", action="store_true", help="install the existing signed app for this mode"
     )
     parser.add_argument(
         "--derived-data", type=Path, default=ROOT / ".build-device",
@@ -255,7 +279,7 @@ def arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Resolve one target, build or reuse Release, then validate and install it."""
+    """Resolve one target, build or reuse its app, then validate and install it."""
     args = arguments(argv)
     if sys.platform != "darwin":
         raise InstallError("This script requires macOS and the full Xcode command-line toolchain.")
@@ -279,11 +303,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             "Enable Developer Mode in the device's Privacy & Security settings first."
         )
     print(f"Target: {device.name} ({device.udid})", flush=True)
-    app = derived_data / "Build/Products/Release-iphoneos/iMusic.app"
+    configuration = "CarPlayDebug" if args.carplay else "Release"
+    app = derived_data / f"Build/Products/{configuration}-iphoneos/iMusic.app"
     if not args.skip_build:
-        app = build_release(runner, derived_data, args.team)
-    info = validate_app(runner, app, device)
-    print("Installing signed Release app...", flush=True)
+        build_app(runner, derived_data, args.team, configuration)
+    info = validate_app(runner, app, device, carplay=args.carplay)
+    print(f"Installing signed {configuration} app...", flush=True)
     install(runner, app, device, info["CFBundleIdentifier"], args.installer)
     print(
         f"Installed iMusic {info.get('CFBundleShortVersionString', '?')} "

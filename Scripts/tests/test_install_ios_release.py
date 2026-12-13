@@ -88,6 +88,35 @@ class SigningTests(unittest.TestCase):
                 installer.validate_app(runner, app, device())
             runner.run.assert_not_called()
 
+    def test_carplay_requires_audio_in_both_profile_and_app_signature(self):
+        for profile_audio, signed_audio, error in (
+            (True, True, None),
+            (False, True, "embedded profile lacks CarPlay Audio"),
+            (True, False, "app signature lacks CarPlay Audio"),
+        ):
+            with self.subTest(profile_audio=profile_audio, signed_audio=signed_audio):
+                with tempfile.TemporaryDirectory() as directory:
+                    app = Path(directory)
+                    bundle_id = "org.example.imusic"
+                    (app / "Info.plist").write_bytes(plistlib.dumps({
+                        "DTPlatformName": "iphoneos", "CFBundleIdentifier": bundle_id,
+                    }))
+                    (app / "embedded.mobileprovision").touch()
+                    runner = Mock()
+                    runner.run.side_effect = ["", plistlib.dumps({
+                        "ExpirationDate": datetime(2099, 1, 1),
+                        "ProvisionedDevices": ["DEVICE-A"],
+                        "Entitlements": {installer.CARPLAY_AUDIO: profile_audio},
+                    }).decode(), "Executable=iMusic\n" + plistlib.dumps({
+                        installer.CARPLAY_AUDIO: signed_audio,
+                    }).decode()]
+                    if error:
+                        with self.assertRaisesRegex(installer.InstallError, error):
+                            installer.validate_app(runner, app, device(), carplay=True)
+                    else:
+                        info = installer.validate_app(runner, app, device(), carplay=True)
+                        self.assertEqual(info["CFBundleIdentifier"], bundle_id)
+
 
 class InstallBackendTests(unittest.TestCase):
     def test_ddi_failure_uses_the_same_app_and_selected_device_for_fallback(self):
@@ -146,20 +175,58 @@ class WorkflowTests(unittest.TestCase):
 
     def test_release_build_uses_physical_sdk_and_automatic_signing(self):
         runner = Mock()
-        with patch.object(installer, "prepare_web"):
-            installer.build_release(runner, Path("/tmp/Build With Spaces"), "ABCDE12345")
+        with patch.object(installer, "prepare_web"), patch("builtins.print"):
+            installer.build_app(runner, Path("/tmp/Build With Spaces"), "ABCDE12345", "Release")
         command = runner.run.call_args.args[0]
         self.assertEqual(command[command.index("-configuration") + 1], "Release")
         self.assertEqual(command[command.index("-destination") + 1], "generic/platform=iOS")
         self.assertIn("-allowProvisioningUpdates", command)
         self.assertIn("DEVELOPMENT_TEAM=ABCDE12345", command)
 
+    def test_carplay_build_uses_device_scheme_and_configured_profile(self):
+        runner = Mock()
+        with patch.object(installer, "prepare_web"), patch("builtins.print"):
+            installer.build_app(runner, Path("/tmp/Build With Spaces"), None, "CarPlayDebug")
+        command = runner.run.call_args.args[0]
+        self.assertEqual(command[command.index("-scheme") + 1], "iMusic CarPlay")
+        self.assertEqual(command[command.index("-configuration") + 1], "CarPlayDebug")
+        self.assertEqual(command[command.index("-destination") + 1], "generic/platform=iOS")
+        self.assertFalse(any(setting.startswith("PROVISIONING_PROFILE") for setting in command))
+
+    def test_carplay_workflow_installs_the_validated_carplay_app(self):
+        target = device()
+        for skip_build in (False, True):
+            with self.subTest(skip_build=skip_build), tempfile.TemporaryDirectory() as directory:
+                with (
+                    patch.object(installer.sys, "platform", "darwin"),
+                    patch.object(installer, "discover", return_value=[target]),
+                    patch.object(installer, "build_app") as build,
+                    patch.object(installer, "validate_app", return_value={
+                        "CFBundleIdentifier": "org.example.imusic",
+                    }) as validate,
+                    patch.object(installer, "install") as install,
+                    patch("builtins.print"),
+                ):
+                    options = ["--carplay", "--derived-data", directory]
+                    if skip_build:
+                        options.append("--skip-build")
+                    self.assertEqual(installer.main(options), 0)
+                derived_data = Path(directory).resolve()
+                app = derived_data / "Build/Products/CarPlayDebug-iphoneos/iMusic.app"
+                runner = validate.call_args.args[0]
+                if skip_build:
+                    build.assert_not_called()
+                else:
+                    build.assert_called_once_with(runner, derived_data, None, "CarPlayDebug")
+                validate.assert_called_once_with(runner, app, target, carplay=True)
+                install.assert_called_once_with(runner, app, target, "org.example.imusic", "auto")
+
     def test_skip_build_still_validates_signing_before_install(self):
         with tempfile.TemporaryDirectory() as directory:
             with (
                 patch.object(installer.sys, "platform", "darwin"),
                 patch.object(installer, "discover", return_value=[device()]),
-                patch.object(installer, "build_release") as build,
+                patch.object(installer, "build_app") as build,
                 patch.object(
                     installer, "validate_app", side_effect=installer.InstallError("bad profile")
                 ),

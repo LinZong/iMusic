@@ -63,6 +63,8 @@ project.root_object.package_references << local_package
     elsif config.name == 'CarPlayDebug' && platform == :ios
       settings['INFOPLIST_FILE'] = 'Config/iOS-CarPlay-Info.plist'
       settings['CODE_SIGN_ENTITLEMENTS'] = 'Config/iOS-CarPlay.entitlements'
+      settings['CODE_SIGN_STYLE[sdk=iphoneos*]'] = '$(IMUSIC_CARPLAY_CODE_SIGN_STYLE)'
+      settings['PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]'] = '$(IMUSIC_CARPLAY_PROVISIONING_PROFILE)'
       settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) DEBUG IMUSIC_CARPLAY'
     end
   end
