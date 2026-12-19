@@ -3,6 +3,68 @@ import XCTest
 @testable import iMusicKit
 
 @MainActor final class CoordinatorTests: XCTestCase {
+    #if os(macOS)
+    /// Only the release position reaches the engine, even after dragging beyond either edge.
+    func testMiniPlayerCommitsOnlyTheFinalPositionAndDiscardsCancelledDrags() async throws {
+        let library = try TestLibrary()
+        let url = try library.fixture(seconds: 4)
+        _ = await library.importer.importFiles([url]) { _ in }
+        let track = try XCTUnwrap(library.store.tracks().first)
+        let engine = TestPlaybackEngine()
+        let playback = PlaybackCoordinator(
+            store: library.store,
+            vault: library.vault,
+            engine: engine
+        )
+        playback.play([track])
+        var scrub = MiniPlayerScrub.idle
+        scrub.preview(-0.1, on: playback)
+        XCTAssertEqual(playback.timeline.preview, 0)
+        scrub.preview(1.2, on: playback)
+        XCTAssertEqual(playback.timeline.preview, 4)
+        XCTAssertTrue(engine.seeks.isEmpty)
+        scrub.finish(0.75, on: playback)
+        XCTAssertEqual(engine.seeks, [3])
+        XCTAssertTrue(playback.isPlaying)
+        XCTAssertNil(playback.timeline.preview)
+
+        playback.pause()
+        scrub.preview(0.25, on: playback)
+        scrub.cancel(on: playback)
+        scrub.finish(0.5, on: playback)
+        XCTAssertEqual(engine.seeks, [3])
+        XCTAssertEqual(playback.timeline.displayedTime, 3)
+        XCTAssertEqual(playback.status, .paused)
+    }
+
+    /// A stale drag cannot seek the next occurrence or clear its independent preview.
+    func testMiniPlayerDragCannotFollowTheSameSongIntoAnotherQueueEntry() async throws {
+        let library = try TestLibrary()
+        let url = try library.fixture(seconds: 4)
+        _ = await library.importer.importFiles([url]) { _ in }
+        let track = try XCTUnwrap(library.store.tracks().first)
+        let engine = TestPlaybackEngine()
+        let playback = PlaybackCoordinator(
+            store: library.store,
+            vault: library.vault,
+            engine: engine
+        )
+        playback.play([track, track])
+        var scrub = MiniPlayerScrub.idle
+        scrub.preview(0.25, on: playback)
+        let first = playback.session.currentID
+        playback.next()
+        XCTAssertNotEqual(first, playback.session.currentID)
+        playback.beginScrubbing(fraction: 0.5)
+        scrub.preview(0.75, on: playback)
+        scrub.finish(0.9, on: playback)
+        XCTAssertEqual(playback.timeline.preview, 2)
+        XCTAssertTrue(engine.seeks.isEmpty)
+        playback.cancelScrubbing()
+        playback.pause()
+    }
+    #endif
+
     func testPausedSeekPreviewAndPersistedPosition() async throws {
         let library = try TestLibrary()
         let url = try library.fixture(seconds: 4)

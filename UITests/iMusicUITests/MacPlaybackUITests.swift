@@ -3,6 +3,29 @@ import XCTest
 
 /// Native desktop regressions for persistent gain and the expanded transport bar.
 @MainActor final class MacPlaybackUITests: UITestCase {
+    /// The entire desktop track accepts clicks and drags without changing play intent.
+    func testMiniPlayerClickAndDragToSeek() {
+        launch()
+        navigate("All Songs")
+        library.play("UI Alpha")
+        let seek = app.sliders["miniPlayer.seek"]
+        XCTAssertTrue(seek.waitForExistence(timeout: 5))
+        let toggle = app.element("miniPlayer.toggle")
+        seek.setFraction(0.5)
+        XCTAssertEqual(toggle.label, "Pause")
+        toggle.interact()
+        XCTAssertEqual(seek.numericValue, 0.5, accuracy: 0.04)
+
+        library.resizeWindow(width: 700, height: 560)
+        let start = seek.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
+        let end = seek.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
+        start.click(forDuration: 0.1, thenDragTo: end)
+        XCTAssertEqual(toggle.label, "Play")
+        player.open()
+        XCTAssertEqual(player.elapsedSeconds, 90, accuracy: 1)
+        XCTAssertEqual(player.toggle.label, "Play")
+    }
+
     /// Gain and mute restoration must survive process launches without touching audio hardware.
     func testVolumeAndMutePersistAcrossLaunches() {
         launch()

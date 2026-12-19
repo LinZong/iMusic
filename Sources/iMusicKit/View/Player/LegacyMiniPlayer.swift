@@ -11,6 +11,7 @@ struct LegacyMiniPlayer: View {
     var body: some View {
         #if os(macOS)
         expanded.background(.bar)
+            .overlay(alignment: .top) { MiniPlayerSeekArea(playback: model.playback) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("miniPlayer.bar")
         #else

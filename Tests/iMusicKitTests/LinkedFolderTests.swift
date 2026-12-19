@@ -436,6 +436,35 @@ final class LinkedFolderTests: XCTestCase {
         } catch is CancellationError {} catch { XCTFail("Unexpected error: \(error)") }
     }
 
+    #if os(macOS)
+    /// A linked decoder starts at its prepared offset even when duration is already known.
+    @MainActor func testMiniPlayerWaitsForSourcePreparationBeforeSeeking() async throws {
+        let library = try TestLibrary()
+        let file = try library.fixture(seconds: 4)
+        let track = try await link(library, file: file)
+        let engine = TestPlaybackEngine()
+        let playback = PlaybackCoordinator(
+            store: library.store,
+            vault: library.vault,
+            engine: engine
+        )
+        playback.play([track])
+        XCTAssertEqual(playback.status, .preparing)
+        XCTAssertNil(MiniPlayerScrub.seekableEntry(in: playback))
+        var scrub = MiniPlayerScrub.idle
+        scrub.preview(0.5, on: playback)
+        XCTAssertNil(playback.timeline.preview)
+        for _ in 0..<100 where engine.plays.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(MiniPlayerScrub.seekableEntry(in: playback), playback.session.currentID)
+        scrub.finish(0.5, on: playback)
+        XCTAssertTrue(engine.seeks.isEmpty)
+        scrub.preview(0.5, on: playback)
+        scrub.finish(0.5, on: playback)
+        XCTAssertEqual(engine.seeks, [2])
+        playback.pause()
+    }
+    #endif
+
     @MainActor func testPausedSourcePreparationCannotRestartPlayback() async throws {
         let library = try TestLibrary()
         let file = try library.fixture(seconds: 4)

@@ -422,6 +422,13 @@ macOS 始终使用展开控件；iOS／iPadOS 使用 ViewThatFits，宽度达到
 PlayerViewModel；RootView 管理浮层位置与显示条件，LibraryFooter 组合状态与播放器；
 LibraryOperationStatus 只转发既有导入取消与播放错误清除操作，不新增业务状态。
 
+macOS 主窗口的 `LegacyMiniPlayer` 在进度细线上叠加 `MiniPlayerSeekArea`，
+只扩大鼠标响应区域，栏高保持不变。单击与拖动共用一个手势，按下和移动时更新
+`PlaybackTimeline` 的预览，松开时由 `PlaybackCoordinator` 提交一次定位。
+`MiniPlayerScrub` 只记录本次手势及起始队列条目 ID，切换条目或取消时丢弃本次操作。
+音源准备期间即便时长已知，底栏也暂时禁用定位，以免准备完成后恢复旧位置。
+底栏的辅助功能与完整播放器、独立 MiniPlayer 窗口共用 `PlaybackPositionSlider`。
+
 展开栏共用收藏、循环、上一曲、播放／暂停、下一曲、随机播放及队列操作；歌曲区与输出区
 平衡布局，主控制保持居中。应用音量滑块仅在 macOS 呈现。紧凑栏保留封面、歌曲信息、
 播放／暂停、下一曲和队列入口。按钮点击目标至少 44 pt，布局切换不新建播放会话，
